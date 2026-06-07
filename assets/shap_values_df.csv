@@ -1,0 +1,19 @@
+Feature,Mean_SHAP,Direction
+AQI,0.14988667,Increases Risk
+elderly_pct,0.13725422,Increases Risk
+PM2_5,0.13295656,Increases Risk
+PM10,0.0778369,Increases Risk
+temp_max,0.07192772,Increases Risk
+heat_index,0.0667279,Increases Risk
+NO2_ppb,0.06520498,Increases Risk
+no_ac_pct,0.05694943,Increases Risk
+poverty_rate,0.05025134,Decreases Risk
+DTR,0.039222777,Increases Risk
+ozone_ppb,0.037707616,Increases Risk
+minority_pct,0.03492294,Increases Risk
+social_isolation_score,0.0338431,Increases Risk
+humidity,0.030793265,Decreases Risk
+wind_speed,0.030386707,Decreases Risk
+temp_min,0.023954924,Increases Risk
+temp_mean,0.02044166,Increases Risk
+heatwave_flag,0.0,Decreases Risk
