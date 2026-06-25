@@ -7,6 +7,28 @@ from plotly.subplots import make_subplots
 import streamlit as st
 from utils.common import apply_custom_css, load_dataframe
 
+# Models configuration paths for local prediction visualization
+scaler_path = os.path.join('models', 'scaler.pkl')
+regressor_path = os.path.join('models', 'xgb_regressor.pkl')
+classifier_path = os.path.join('models', 'xgb_classifier.pkl')
+features_path = os.path.join('models', 'feature_columns.pkl')
+
+has_models = (
+    os.path.exists(scaler_path) and 
+    os.path.exists(regressor_path) and 
+    os.path.exists(classifier_path) and 
+    os.path.exists(features_path)
+)
+
+@st.cache_resource
+def load_prediction_models():
+    import joblib
+    scaler = joblib.load(scaler_path)
+    regressor = joblib.load(regressor_path)
+    classifier = joblib.load(classifier_path)
+    features = joblib.load(features_path)
+    return scaler, regressor, classifier, features
+
 # Page Config
 st.set_page_config(page_title="Overview & Risk Map", layout="wide", page_icon="🔥")
 apply_custom_css()
@@ -177,12 +199,28 @@ st.markdown("<hr style='border-color: #2A2A2A;'>", unsafe_allow_html=True)
 
 # Dual-axis line chart over time for a selected region
 st.markdown("<h3>Regional Climate-Health Admission Timeline</h3>", unsafe_allow_html=True)
-if len(selected_regions) > 0:
-    line_region = st.selectbox("Select Region for Timeline Analysis", selected_regions)
-else:
-    line_region = regions_list[0]
+
+col_reg, col_date = st.columns(2)
+
+with col_reg:
+    if len(selected_regions) > 0:
+        line_region = st.selectbox("Select Region for Timeline Analysis", selected_regions)
+    else:
+        line_region = regions_list[0]
     
 region_df = filtered_df[filtered_df['region'] == line_region].sort_values(by='date')
+
+with col_date:
+    if not region_df.empty:
+        available_dates = region_df['date'].dt.strftime('%Y-%m-%d').tolist()
+        selected_date_str = st.selectbox(
+            "Select Particular Date to Visualize Prediction",
+            available_dates,
+            index=len(available_dates) - 1
+        )
+    else:
+        selected_date_str = None
+        st.info("No dates available for this region.")
 
 # Subplots with secondary y-axis
 fig_line = make_subplots(specs=[[{"secondary_y": True}]])
@@ -229,4 +267,111 @@ fig_line.update_layout(
     yaxis2=dict(title="Hospital Admissions", title_font=dict(color='#E07B39'), tickfont=dict(color='#B0B0B0'), showgrid=True, gridcolor='#333333')
 )
 
+# Add vertical dashed indicator line on selected date
+if selected_date_str:
+    fig_line.add_vline(x=selected_date_str, line_width=2, line_dash="dash", line_color="#E07B39")
+    # Add text annotation
+    fig_line.add_annotation(
+        x=selected_date_str,
+        y=region_df['temp_max'].max() if not region_df.empty else 40,
+        text="Selected Date",
+        showarrow=True,
+        arrowhead=1,
+        arrowcolor="#E07B39",
+        ax=40,
+        ay=-20,
+        font=dict(color="#E07B39")
+    )
+
 st.plotly_chart(fig_line, use_container_width=True)
+
+# Add prediction details below timeline
+if selected_date_str and not region_df.empty:
+    selected_date_dt = pd.to_datetime(selected_date_str)
+    row = region_df[region_df['date'] == selected_date_dt].iloc[0]
+    
+    # Run prediction if models are available
+    if has_models:
+        scaler, regressor, classifier, feature_columns = load_prediction_models()
+        
+        # Build dataframe in exact order
+        instance_df = pd.DataFrame([row[feature_columns]])
+        instance_scaled = scaler.transform(instance_df)
+        
+        # Predict admissions
+        pred_admissions = float(regressor.predict(instance_scaled)[0])
+        pred_admissions = max(0.0, pred_admissions)
+        
+        # Predict risk level
+        pred_class_idx = int(classifier.predict(instance_scaled)[0])
+        class_mapping = {0: 'Low', 1: 'Medium', 2: 'High'}
+        pred_risk = class_mapping[pred_class_idx]
+    else:
+        pred_admissions = None
+        pred_risk = None
+        
+    actual_admissions = int(row['hospital_admissions'])
+    actual_risk = row['mortality_risk']
+    
+    st.markdown(f"<h4>🔮 Model Prediction vs. Ground Truth on {selected_date_str} ({line_region})</h4>", unsafe_allow_html=True)
+    
+    # 2 columns for comparison
+    comp_col1, comp_col2 = st.columns(2)
+    
+    with comp_col1:
+        st.markdown("<div style='background-color: #2A2A2A; padding: 15px; border-radius: 8px; border-left: 5px solid #E07B39;'>", unsafe_allow_html=True)
+        st.markdown("<h5 style='margin-top: 0; color: #E07B39;'>🤖 AI Model Prediction</h5>", unsafe_allow_html=True)
+        if pred_admissions is not None:
+            st.write(f"• **Predicted Admissions:** {pred_admissions:.1f}")
+            risk_colors = {'Low': '#4CAF50', 'Medium': '#FF9800', 'High': '#F44336'}
+            color = risk_colors.get(pred_risk, '#E07B39')
+            st.markdown(f"• **Predicted Risk Level:** <span style='color: {color}; font-weight: bold;'>{pred_risk}</span>", unsafe_allow_html=True)
+        else:
+            st.info("AI models not found. Please train models to see predictions.")
+        st.markdown("</div>", unsafe_allow_html=True)
+        
+    with comp_col2:
+        st.markdown("<div style='background-color: #2A2A2A; padding: 15px; border-radius: 8px; border-left: 5px solid #2B4C7E;'>", unsafe_allow_html=True)
+        st.markdown("<h5 style='margin-top: 0; color: #4A90E2;'>📋 Recorded Ground Truth</h5>", unsafe_allow_html=True)
+        st.write(f"• **Actual Admissions:** {actual_admissions}")
+        risk_colors = {'Low': '#4CAF50', 'Medium': '#FF9800', 'High': '#F44336'}
+        color = risk_colors.get(actual_risk, '#FF5722')
+        st.markdown(f"• **Actual Risk Level:** <span style='color: {color}; font-weight: bold;'>{actual_risk}</span>", unsafe_allow_html=True)
+        st.markdown("</div>", unsafe_allow_html=True)
+        
+    # Detailed parameter grid cards
+    st.markdown("<p style='font-size: 1.1rem; font-weight: bold; margin-top: 15px; color: #E07B39;'>Environmental & Demographic Indicators on this Date</p>", unsafe_allow_html=True)
+    param_col1, param_col2, param_col3 = st.columns(3)
+    with param_col1:
+        st.markdown(f"""
+        <div style='background-color: #2A2A2A; padding: 12px; border-radius: 6px; border: 1px solid #3A3A3A;'>
+            <b style='color: #FF9800;'>☀️ Meteorology</b><br>
+            • Max Temp: {row['temp_max']:.1f}°C<br>
+            • Min Temp: {row['temp_min']:.1f}°C<br>
+            • Humidity: {row['humidity']:.1f}%<br>
+            • Wind Speed: {row['wind_speed']:.1f} km/h<br>
+            • Heatwave: {'Yes' if row['heatwave_flag'] else 'No'}
+        </div>
+        """, unsafe_allow_html=True)
+    with param_col2:
+        st.markdown(f"""
+        <div style='background-color: #2A2A2A; padding: 12px; border-radius: 6px; border: 1px solid #3A3A3A;'>
+            <b style='color: #FF9800;'>💨 Air Quality</b><br>
+            • AQI: {row['AQI']:.1f}<br>
+            • PM2.5: {row['PM2_5']:.1f} µg/m³<br>
+            • PM10: {row['PM10']:.1f} µg/m³<br>
+            • Ozone: {row['ozone_ppb']:.1f} ppb<br>
+            • NO2: {row['NO2_ppb']:.1f} ppb
+        </div>
+        """, unsafe_allow_html=True)
+    with param_col3:
+        st.markdown(f"""
+        <div style='background-color: #2A2A2A; padding: 12px; border-radius: 6px; border: 1px solid #3A3A3A;'>
+            <b style='color: #FF9800;'>👥 Socio-demographics</b><br>
+            • Elderly Pop: {row['elderly_pct']:.1f}%<br>
+            • Poverty Rate: {row['poverty_rate']:.1f}%<br>
+            • Minority Pop: {row['minority_pct']:.1f}%<br>
+            • AC Deprivation: {row['no_ac_pct']:.1f}%<br>
+            • Social Isolation: {row['social_isolation_score']:.2f}
+        </div>
+        """, unsafe_allow_html=True)
